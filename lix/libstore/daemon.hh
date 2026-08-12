@@ -20,4 +20,6 @@ void processLegacyConnection(
 
 kj::Promise<Result<void>>
 processConnection(ref<Store> store, kj::AsyncIoStream & connection, TrustedFlag trusted);
+
+void forwardStdioConnection(AsyncIoRoot & aio, StoreProxy & proxy);
 }

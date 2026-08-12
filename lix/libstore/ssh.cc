@@ -1,3 +1,4 @@
+#include "lix/libutil/async.hh"
 #include "lix/libutil/c-calls.hh"
 #include "lix/libutil/current-process.hh"
 #include "lix/libutil/environment-variables.hh"
@@ -98,6 +99,38 @@ std::unique_ptr<SSH::Connection> SSH::startCommand(const std::string & command)
     conn->stderrPipe = std::move(stderrPipe.readSide);
 
     return conn;
+}
+
+kj::Promise<void> logSSHStderr(AutoCloseFD stderrPipe, std::string storeUri)
+try {
+    auto reader = AIO().lowLevelProvider.wrapInputFd(stderrPipe.get());
+
+    LogLineSplitter splitter;
+
+    auto flushLine = [&](const std::string & line) { debug("ssh(%s): %s", storeUri, line); };
+
+    auto buf = kj::heapArray<char>(4096);
+    while (true) {
+        const auto got = co_await reader->tryRead(buf.begin(), 1, buf.size());
+        if (got == 0) {
+            break;
+        }
+
+        std::string_view data{buf.begin(), got};
+        while (!data.empty()) {
+            if (auto line = splitter.feed(data)) {
+                flushLine(*line);
+            }
+        }
+    }
+
+    if (auto line = splitter.finish(); !line.empty()) {
+        flushLine(line);
+    }
+} catch (std::exception & e) { // NOLINT(lix-foreign-exceptions)
+    logException("remote store error", e);
+} catch (...) {
+    std::terminate();
 }
 
 }

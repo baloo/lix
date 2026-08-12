@@ -17,6 +17,7 @@ You generally do not need to run this command manually.
 
 - [`--realise`](./nix-store/realise.md)
 - [`--serve`](./nix-store/serve.md)
+- [`--rpc`](./nix-store/rpc.md)
 - [`--gc`](./nix-store/gc.md)
 - [`--delete`](./nix-store/delete.md)
 - [`--query`](./nix-store/query.md)

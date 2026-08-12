@@ -68,6 +68,12 @@ class UDSRemoteStore : public virtual IndirectRootStore
 protected:
     using Badge = kj::Badge<UDSRemoteStore>;
 
+    /**
+     * Badges can only be created by the class they name, so derived classes
+     * need us to hand them one to construct their base classes with.
+     */
+    static Badge badge() { return Badge{}; }
+
 public:
 
     UDSRemoteStore(MustCallInit & w, Badge, UDSRemoteStoreConfig config, std::optional<std::string> path);
@@ -87,7 +93,23 @@ public:
     }
 
     static kj::Promise<Result<std::shared_ptr<StoreProxy>>>
-    proxy(UDSRemoteStoreConfig config, std::optional<std::string> path);
+    proxy(UDSRemoteStoreConfig config, std::optional<std::string> path, ProxyProtocol protocol);
+
+    static kj::Promise<Result<std::shared_ptr<StoreProxy>>> proxy(
+        const std::string & scheme,
+        const Path & uri,
+        UDSRemoteStoreConfig config,
+        ProxyProtocol protocol
+    )
+    {
+        // proxying a `unix://` store is only wired up for rpc clients. legacy clients have
+        // always opened and served such stores themselves, and proxying them instead would
+        // change how the daemon on the other end classifies their trust.
+        if (protocol != ProxyProtocol::RPC) {
+            return {result::success(nullptr)};
+        }
+        return proxy(std::move(config), uri, protocol);
+    }
 
     UDSRemoteStoreConfig & config() override { return config_; }
     const UDSRemoteStoreConfig & config() const override { return config_; }
@@ -241,7 +263,7 @@ public:
 
     kj::Promise<Result<bool>> verifyStore(bool checkContents, RepairFlag repair) override;
 
-private:
+protected:
     struct RpcState
     {
         kj::Own<kj::AsyncIoStream> rpcStream;
@@ -259,6 +281,7 @@ private:
     };
 
     kj::Promise<Result<void>> init(AutoCloseFD fd);
+
     kj::Promise<Result<bool>> prepareRpcConnection(AutoCloseFD fd, Connection & con);
 
     std::optional<std::string> path;

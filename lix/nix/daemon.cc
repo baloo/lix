@@ -532,33 +532,6 @@ static void daemonInstance(daemon::Protocol protocol, AsyncIoRoot & aio, char * 
 }
 
 /**
- * Forward a standard IO connection to the given remote store.
- *
- * We just act as a middleman blindly ferry output between the standard
- * input/output and the remote store connection, not processing anything.
- *
- * Loops until standard input disconnects, or an error is encountered.
- */
-static void forwardStdioConnection(AsyncIoRoot & aio, StoreProxy & proxy)
-{
-    auto connSocket = AIO().lowLevelProvider.wrapSocketFd(proxy.getFD());
-    auto asyncStdin = AIO().lowLevelProvider.wrapInputFd(STDIN_FILENO);
-    auto asyncStdout = AIO().lowLevelProvider.wrapOutputFd(STDOUT_FILENO);
-
-    try {
-        connSocket->pumpTo(*asyncStdout)
-            .exclusiveJoin(asyncStdin->pumpTo(*connSocket))
-            .wait(aio.kj.waitScope);
-    } catch (kj::Exception & e) { // NOLINT(lix-foreign-exceptions): kj may throw immediate from pumpTo
-        if (e.getType() == kj::Exception::Type::DISCONNECTED) {
-            throw Error("peer disconnected unexpectedly");
-        } else {
-            throw Error("forwarding daemon connection: %s", e.getDescription().cStr());
-        }
-    }
-}
-
-/**
  * Process a client connecting to us via standard input/output
  *
  * Unlike `forwardStdioConnection()` we do process commands ourselves in

@@ -107,36 +107,8 @@ protected:
         }
 
         kj::Promise<void> logHandler(std::string storeUri)
-        try {
-            auto stderrPipe = std::move(sshConn->stderrPipe);
-            auto reader = AIO().lowLevelProvider.wrapInputFd(stderrPipe.get());
-
-            LogLineSplitter splitter;
-
-            auto flushLine = [&](const std::string & line) { debug("ssh(%s): %s", storeUri, line); };
-
-            auto buf = kj::heapArray<char>(4096);
-            while (true) {
-                const auto got = co_await reader->tryRead(buf.begin(), 1, buf.size());
-                if (got == 0) {
-                    break;
-                }
-
-                std::string_view data{buf.begin(), got};
-                while (!data.empty()) {
-                    if (auto line = splitter.feed(data)) {
-                        flushLine(*line);
-                    }
-                }
-            }
-
-            if (auto line = splitter.finish(); !line.empty()) {
-                flushLine(line);
-            }
-        } catch (std::exception & e) { // NOLINT(lix-foreign-exceptions)
-            logException("remote store error", e);
-        } catch (...) {
-            std::terminate();
+        {
+            return logSSHStderr(std::move(sshConn->stderrPipe), std::move(storeUri));
         }
     };
 

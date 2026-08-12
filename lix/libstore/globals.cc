@@ -38,6 +38,7 @@
 #include "lix/libstore/local-binary-cache-store.hh"
 #include "lix/libstore/local-store.hh"
 #include "lix/libstore/s3-binary-cache-store.hh"
+#include "lix/libstore/ssh-rpc-store.hh"
 #include "lix/libstore/ssh-store.hh"
 #include "lix/libstore/uds-remote-store.hh"
 
@@ -456,6 +457,7 @@ static void registerStoreImplementations() {
   registerLocalBinaryCacheStore();
   registerLocalStore();
   registerS3BinaryCacheStore();
+  registerSSHRpcStore();
   registerSSHStore();
   registerUDSRemoteStore();
 }

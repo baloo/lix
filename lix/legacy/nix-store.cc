@@ -4,6 +4,8 @@
 #include "lix/libutil/async-io.hh"
 #include "lix/libutil/async.hh"
 #include "lix/libutil/exit.hh"
+#include "lix/libutil/experimental-features.hh"
+#include "lix/libstore/daemon.hh"
 #include "lix/libstore/globals.hh"
 #include "lix/libstore/build-result.hh" // IWYU pragma: keep
 #include "lix/libstore/store-cast.hh"
@@ -25,12 +27,14 @@
 #include <iostream>
 #include <algorithm>
 
+#include <kj/async-io.h>
 #include <ostream>
 #include <ranges>
 #include <sstream>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <unistd.h>
 
 
 namespace nix {
@@ -1158,6 +1162,101 @@ opServe(std::shared_ptr<Store> store, AsyncIoRoot & aio, Strings opFlags, String
     }
 }
 
+/**
+ * When client connects over ssh to use RPC, the communication is made over a
+ * pair of pipes (stdin/stdout) and we need to splice them together as a 
+ * `kj::AsyncIoStream` before using them for multiplexing.
+ */
+struct StdioSpliceStream final : kj::AsyncIoStream
+{
+    kj::Own<kj::AsyncInputStream> in = AIO().lowLevelProvider.wrapInputFd(STDIN_FILENO);
+    kj::Own<kj::AsyncOutputStream> out = AIO().lowLevelProvider.wrapOutputFd(STDOUT_FILENO);
+
+    /**
+     * Sockets report a peer going away on both of their directions at once, a
+     * pair of pipes does not. Callers watch `whenWriteDisconnected()` to learn
+     * that the connection is over, so we have to tell them about input EOF too
+     * or they'd only ever see the rpc machinery fail with a read error.
+     */
+    kj::Own<kj::PromiseFulfiller<void>> eofFulfiller;
+    kj::ForkedPromise<void> eof{nullptr};
+
+    StdioSpliceStream()
+    {
+        auto paf = kj::newPromiseAndFulfiller<void>();
+        eofFulfiller = std::move(paf.fulfiller);
+        eof = paf.promise.fork();
+    }
+
+    kj::Promise<size_t> tryRead(void * buffer, size_t minBytes, size_t maxBytes) override
+    {
+        return in->tryRead(buffer, minBytes, maxBytes).then([this, minBytes](size_t got) {
+            if (got < minBytes && eofFulfiller->isWaiting()) {
+                eofFulfiller->fulfill();
+            }
+            return got;
+        });
+    }
+
+    kj::Promise<void> write(const void * buffer, size_t size) override
+    {
+        return out->write(buffer, size);
+    }
+
+    kj::Promise<void> write(kj::ArrayPtr<const kj::ArrayPtr<const kj::byte>> pieces) override
+    {
+        return out->write(pieces);
+    }
+
+    kj::Promise<void> whenWriteDisconnected() override
+    {
+        return out->whenWriteDisconnected().exclusiveJoin(eof.addBranch());
+    }
+
+    void shutdownWrite() override
+    {
+        out = nullptr;
+        (void) ::close(STDOUT_FILENO);
+    }
+};
+
+
+// Serve the nix store over the experimental RPC protocol, for `ssh-rpc://`.
+static void
+opRpc(std::shared_ptr<Store> store, AsyncIoRoot & aio, Strings opFlags, Strings opArgs)
+{
+    for (auto & i : opFlags)
+        throw UsageError("unknown flag '%1%'", i);
+
+    if (!opArgs.empty()) throw UsageError("no arguments expected");
+
+    experimentalFeatureSettings.require(Xp::RpcSockets);
+
+    // If we have a daemon around, we should just proxy requests over to it.
+    // NOTE: User will likely still be required to have an SSH user that is trusted-user.
+    if (auto proxy = aio.blockOn(openProxy(settings.storeUri, {}, ProxyProtocol::RPC))) {
+        daemon::forwardStdioConnection(aio, *proxy);
+        return;
+    }
+
+    // Otherwise just operate on the store directly
+    auto served = aio.blockOn(openStore());
+
+    // Because we open the store directly, we should only do so if it's thread safe
+    if (!served->isThreadSafe()) {
+        throw Error(
+            "'%s' cannot be served over the rpc protocol, use '--store' to serve a local store",
+            served->getUri()
+        );
+    }
+
+    StdioSpliceStream stream;
+
+    // NOTE(security): Trusted is implied by the user having the capability to open
+    // the store directly
+    aio.blockOn(daemon::processConnection(served, stream, Trusted));
+}
+
 static void opGenerateBinaryCacheKey(
     std::shared_ptr<Store> store, AsyncIoRoot & aio, Strings opFlags, Strings opArgs
 )
@@ -1288,6 +1387,10 @@ static int main_nix_store(AsyncIoRoot & aio, std::string programName, Strings ar
                 op = opServe;
                 opName = arg->substr(1);
             }
+            else if (*arg == "--rpc") {
+                op = opRpc;
+                opName = arg->substr(1);
+            }
             else if (*arg == "--generate-binary-cache-key") {
                 op = opGenerateBinaryCacheKey;
                 opName = arg->substr(1);
@@ -1308,7 +1411,9 @@ static int main_nix_store(AsyncIoRoot & aio, std::string programName, Strings ar
             else
                 opArgs.push_back(*arg);
 
-            if (readFromStdIn && op != opImport && op != opRestore && op != opServe) {
+            if (readFromStdIn && op != opImport && op != opRestore && op != opServe
+                && op != opRpc)
+            {
                  std::string word;
                  while (std::cin >> word) {
                        opArgs.emplace_back(std::move(word));

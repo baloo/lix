@@ -1472,11 +1472,12 @@ try {
     co_return result::current_exception();
 }
 
-static kj::Promise<Result<std::shared_ptr<StoreProxy>>>
-openProxyFromNonUri(const std::string & uri, const StoreConfig::Params & params)
+static kj::Promise<Result<std::shared_ptr<StoreProxy>>> openProxyFromNonUri(
+    const std::string & uri, const StoreConfig::Params & params, ProxyProtocol protocol
+)
 try {
     if (((uri == "" || uri == "auto") && anyDaemonSocketExists()) || uri == "daemon") {
-        co_return TRY_AWAIT(UDSRemoteStore::proxy(params, std::nullopt));
+        co_return TRY_AWAIT(UDSRemoteStore::proxy(params, std::nullopt, protocol));
     } else {
         co_return result::success(nullptr);
     }
@@ -1563,13 +1564,13 @@ try {
 }
 
 kj::Promise<Result<std::shared_ptr<StoreProxy>>>
-openProxy(const std::string & uri_, const StoreConfig::Params & extraParams)
+openProxy(const std::string & uri_, const StoreConfig::Params & extraParams, ProxyProtocol protocol)
 try {
     try {
         auto [scheme, baseURI, params] = parseStoreURI(uri_, extraParams);
 
         for (auto implem : StoreImplementations::forScheme(scheme)) {
-            if (auto proxy = TRY_AWAIT(implem->proxy(scheme, baseURI, params))) {
+            if (auto proxy = TRY_AWAIT(implem->proxy(scheme, baseURI, params, protocol))) {
                 co_return proxy;
             }
         }
@@ -1581,7 +1582,7 @@ try {
 
     auto [uri, params] = parseStoreNonURI(uri_, extraParams);
 
-    if (auto proxy = TRY_AWAIT(openProxyFromNonUri(uri, params))) {
+    if (auto proxy = TRY_AWAIT(openProxyFromNonUri(uri, params, protocol))) {
         co_return proxy;
     }
 

@@ -141,7 +141,7 @@ protocolsFor(const std::optional<std::string> & path, std::string_view protocol)
 }
 
 kj::Promise<Result<std::shared_ptr<StoreProxy>>>
-UDSRemoteStore::proxy(UDSRemoteStoreConfig config, std::optional<std::string> path)
+UDSRemoteStore::proxy(UDSRemoteStoreConfig config, std::optional<std::string> path, ProxyProtocol protocol)
 try {
     struct Proxy : StoreProxy
     {
@@ -155,12 +155,26 @@ try {
         }
     };
 
-    auto candidates = protocolsFor(path, config.protocol.get());
-    // we only support proxying legacy wire connections for now. rpc connections should
-    // use a new scheme instead since passing protocol types for remote store urls is a
-    // right pain in the tail (and might even break on hardened remote builder setups).
-    candidates.remove_if([](daemon::Protocol & p) {
-        return !(p.type == daemon::Protocol::LEGACY_COMBINED || p.type == daemon::Protocol::LEGACY);
+    // an unconfigured store defaults to the legacy socket, which is of no use to an rpc
+    // client. look at all sockets in that case and let the filter below pick a fitting one.
+    auto wanted = protocol == ProxyProtocol::RPC && !config.protocol.overridden
+        ? "any"
+        : config.protocol.get();
+
+    auto candidates = protocolsFor(path, wanted);
+    // a proxy only pumps bytes, so we must connect to a socket that speaks the very
+    // protocol our own client speaks. rpc clients ask for rpc sockets by using a new
+    // scheme (like `ssh-rpc://`) since passing protocol types for remote store urls is
+    // a right pain in the tail (and might even break on hardened remote builder setups).
+    candidates.remove_if([&](daemon::Protocol & p) {
+        switch (protocol) {
+        case ProxyProtocol::LEGACY:
+            return !(p.type == daemon::Protocol::LEGACY_COMBINED
+                     || p.type == daemon::Protocol::LEGACY);
+        case ProxyProtocol::RPC:
+            return p.type != daemon::Protocol::RPC_V1;
+        }
+        assert(false);
     });
 
     for (const auto & path : candidates) {

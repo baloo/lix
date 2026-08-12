@@ -39,6 +39,7 @@
 #include <kj/memory.h>
 #include <sstream>
 #include <string_view>
+#include <unistd.h>
 
 const std::string nix::rpc::daemon::UNSTABLE_LEGACY_TUNNELED = "lix/legacy/" PACKAGE_VERSION;
 
@@ -1723,5 +1724,32 @@ try {
     co_return result::success();
 } catch (...) {
     co_return result::current_exception();
+}
+
+/**
+ * Forward a standard IO connection to the given store proxy.
+ *
+ * We just act as a middleman blindly ferrying data between the standard
+ * input/output and the proxied store connection, not processing anything.
+ *
+ * Loops until standard input disconnects, or an error is encountered.
+ */
+void forwardStdioConnection(AsyncIoRoot & aio, StoreProxy & proxy)
+{
+    auto connSocket = AIO().lowLevelProvider.wrapSocketFd(proxy.getFD());
+    auto asyncStdin = AIO().lowLevelProvider.wrapInputFd(STDIN_FILENO);
+    auto asyncStdout = AIO().lowLevelProvider.wrapOutputFd(STDOUT_FILENO);
+
+    try {
+        connSocket->pumpTo(*asyncStdout)
+            .exclusiveJoin(asyncStdin->pumpTo(*connSocket))
+            .wait(aio.kj.waitScope);
+    } catch (kj::Exception & e) { // NOLINT(lix-foreign-exceptions): kj may throw immediate from pumpTo
+        if (e.getType() == kj::Exception::Type::DISCONNECTED) {
+            throw Error("peer disconnected unexpectedly");
+        } else {
+            throw Error("forwarding daemon connection: %s", e.getDescription().cStr());
+        }
+    }
 }
 }

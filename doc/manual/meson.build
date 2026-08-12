@@ -126,6 +126,7 @@ nix_nested_manpages = [
       'realise',
       'repair-path',
       'restore',
+      'rpc',
       'serve',
       'verify',
       'verify-path',

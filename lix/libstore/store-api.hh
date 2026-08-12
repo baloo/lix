@@ -1090,11 +1090,20 @@ struct StoreProxy
     virtual int getFD() const = 0;
 };
 
+// Which wire protocol a proxied connection will carry.
+enum class ProxyProtocol {
+    LEGACY,
+    RPC,
+};
+
 /**
  * like `openStore`, but opens a proxy connection instead.
  */
-kj::Promise<Result<std::shared_ptr<StoreProxy>>>
-openProxy(const std::string & uri = settings.storeUri.get(), const StoreConfig::Params & extraParams = {});
+kj::Promise<Result<std::shared_ptr<StoreProxy>>> openProxy(
+    const std::string & uri = settings.storeUri.get(),
+    const StoreConfig::Params & extraParams = {},
+    ProxyProtocol protocol = ProxyProtocol::LEGACY
+);
 
 /**
  * @return the default substituter stores, defined by the
@@ -1112,7 +1121,10 @@ struct StoreFactory
         return {{std::nullopt}};
     };
     std::function<kj::Promise<Result<std::shared_ptr<StoreProxy>>>(
-        const std::string & scheme, const std::string & uri, const StoreConfig::Params & params
+        const std::string & scheme,
+        const std::string & uri,
+        const StoreConfig::Params & params,
+        ProxyProtocol protocol
     )>
         proxy = [](const auto &...) -> kj::Promise<Result<std::shared_ptr<StoreProxy>>> {
         return {result::success(nullptr)};
@@ -1144,10 +1156,14 @@ struct StoreImplementations
                 return std::make_shared<TConfig>(StringMap({}));
             },
         });
-        if constexpr (requires { T::proxy("", "", StringMap{}); }) {
-            registered->back().proxy =
-                [](const std::string & scheme, const std::string & uri, const StoreConfig::Params & params)
-                -> kj::Promise<Result<std::shared_ptr<StoreProxy>>> { return T::proxy(scheme, uri, params); };
+        if constexpr (requires { T::proxy("", "", StringMap{}, ProxyProtocol::LEGACY); }) {
+            registered->back().proxy = [](const std::string & scheme,
+                                          const std::string & uri,
+                                          const StoreConfig::Params & params,
+                                          ProxyProtocol protocol)
+                -> kj::Promise<Result<std::shared_ptr<StoreProxy>>> {
+                return T::proxy(scheme, uri, params, protocol);
+            };
         }
     }
 
