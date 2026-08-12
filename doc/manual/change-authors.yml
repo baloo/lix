@@ -53,6 +53,10 @@ astreaprtcl:
   forgejo: astreaprtcl
   github: astreaprtcl
 
+baloo:
+  display_name: Baloo
+  github: baloo
+
 bb010g:
   display_name: Dusk Banks
   forgejo: bb010g
